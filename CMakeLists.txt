@@ -8,7 +8,15 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets)
+
+function(notegit_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
 
 add_library(notegit-core STATIC
     src/Diff.cpp
@@ -17,17 +25,21 @@ add_library(notegit-core STATIC
 )
 target_include_directories(notegit-core PUBLIC src)
 target_link_libraries(notegit-core PUBLIC Qt6::Core)
+notegit_warnings(notegit-core)
+
+add_executable(notegit WIN32
+    src/main.cpp
+    src/MainWindow.cpp
+    src/HistoryView.cpp
+    src/ChronicleView.cpp
+    src/Theme.cpp
+)
+target_link_libraries(notegit PRIVATE notegit-core Qt6::Widgets)
+notegit_warnings(notegit)
 
 add_executable(notegit-core-test tests/core_test.cpp)
 target_link_libraries(notegit-core-test PRIVATE notegit-core)
-
-if(MSVC)
-    target_compile_options(notegit-core PRIVATE /W4)
-    target_compile_options(notegit-core-test PRIVATE /W4)
-else()
-    target_compile_options(notegit-core PRIVATE -Wall -Wextra -Wpedantic)
-    target_compile_options(notegit-core-test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+notegit_warnings(notegit-core-test)
 
 enable_testing()
 add_test(NAME core COMMAND notegit-core-test)

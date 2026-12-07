@@ -5,6 +5,9 @@
 #include <QString>
 #include <QStringList>
 
+#include <algorithm>
+#include <cstdlib>
+
 namespace textutil {
 
 inline QString canonical(QString text)
