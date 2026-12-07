@@ -27,15 +27,22 @@ target_include_directories(notegit-core PUBLIC src)
 target_link_libraries(notegit-core PUBLIC Qt6::Core)
 notegit_warnings(notegit-core)
 
-add_executable(notegit WIN32
-    src/main.cpp
+add_library(notegit-ui STATIC
     src/MainWindow.cpp
     src/HistoryView.cpp
     src/ChronicleView.cpp
     src/Theme.cpp
 )
-target_link_libraries(notegit PRIVATE notegit-core Qt6::Widgets)
+target_link_libraries(notegit-ui PUBLIC notegit-core Qt6::Widgets)
+notegit_warnings(notegit-ui)
+
+add_executable(notegit WIN32 src/main.cpp)
+target_link_libraries(notegit PRIVATE notegit-ui)
 notegit_warnings(notegit)
+
+add_executable(notegit-ui-smoke tests/ui_smoke.cpp)
+target_link_libraries(notegit-ui-smoke PRIVATE notegit-ui)
+notegit_warnings(notegit-ui-smoke)
 
 add_executable(notegit-core-test tests/core_test.cpp)
 target_link_libraries(notegit-core-test PRIVATE notegit-core)
@@ -43,3 +50,4 @@ notegit_warnings(notegit-core-test)
 
 enable_testing()
 add_test(NAME core COMMAND notegit-core-test)
+add_test(NAME ui COMMAND notegit-ui-smoke)
