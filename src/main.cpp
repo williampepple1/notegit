@@ -14,9 +14,11 @@ int main(int argc, char* argv[])
     QApplication::setStyle("Fusion");
     app.setFont(theme::interfaceFont(10));
     app.setStyleSheet(theme::stylesheet());
-    app.setWindowIcon(theme::appIcon());
+    const QIcon icon = theme::appIcon();
+    app.setWindowIcon(icon);
 
     MainWindow window;
+    window.setWindowIcon(icon);
     window.resize(1280, 820);
     window.show();
 

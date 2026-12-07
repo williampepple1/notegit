@@ -46,6 +46,7 @@ public:
 
 private:
     bool prepareOpened(const QString& directory, const QString& fallbackAuthor, QString* error);
+    void restoreBinding(const QString& root, const QString& name);
     bool writeMarker(const QString& vaultName, QString* error) const;
     QString absoluteInside(const QString& relativePath, QString* error) const;
     QString cleanRelative(const QString& relativePath) const;

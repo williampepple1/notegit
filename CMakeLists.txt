@@ -37,6 +37,12 @@ target_link_libraries(notegit-ui PUBLIC notegit-core Qt6::Widgets)
 notegit_warnings(notegit-ui)
 
 add_executable(notegit WIN32 src/main.cpp)
+if(WIN32)
+    file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/notegit.ico" NOTEGIT_ICON)
+    set(NOTEGIT_RC "${CMAKE_CURRENT_BINARY_DIR}/notegit.rc")
+    file(WRITE "${NOTEGIT_RC}" "1 ICON \"${NOTEGIT_ICON}\"\n")
+    target_sources(notegit PRIVATE "${NOTEGIT_RC}")
+endif()
 target_link_libraries(notegit PRIVATE notegit-ui)
 notegit_warnings(notegit)
 

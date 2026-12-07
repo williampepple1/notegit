@@ -22,6 +22,7 @@ struct CachedRevision {
     GitRepository::Revision revision;
     QString canonical;
     int words = 0;
+    bool readable = true;
 };
 
 class MainWindow : public QMainWindow {
@@ -46,8 +47,9 @@ private:
     void setPageChrome(bool open);
     void rememberVault();
     void showEmptyPage();
-    void loadPage(const QString& relativePath);
-    void flushWorkingCopy();
+    bool loadPage(const QString& relativePath);
+    bool flushWorkingCopy();
+    void selectTreePath(const QString& path);
     void scheduleSave();
     void rebuildTree();
     void rebuildHistory();
@@ -83,6 +85,7 @@ private:
     QString m_diskCanonical;
     QString m_readingHash;
     bool m_heading = false;
+    bool m_blankAfterHeading = true;
     bool m_tracked = false;
     bool m_loading = false;
     bool m_rebuildingTree = false;
@@ -109,6 +112,7 @@ private:
     QStackedWidget* m_sheetStack = nullptr;
     QStackedWidget* m_readStack = nullptr;
     HistoryView* m_history = nullptr;
+    QLabel* m_historyNote = nullptr;
     ChronicleView* m_chronicle = nullptr;
     QTimer* m_saveTimer = nullptr;
     QTimer* m_searchTimer = nullptr;

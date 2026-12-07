@@ -39,22 +39,36 @@ QFont interfaceFont(int pointSize)
     return font;
 }
 
-QIcon appIcon()
+QPixmap appMark(int size)
 {
-    QPixmap pixmap(64, 64);
+    QPixmap pixmap(size, size);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
+    const qreal s = size;
     painter.setBrush(QColor("#1b2830"));
-    painter.drawRoundedRect(QRectF(2, 2, 60, 60), 8, 8);
-    painter.setBrush(band(0));
-    painter.drawRect(QRectF(16, 16, 32, 7));
-    painter.setBrush(band(1));
-    painter.drawRect(QRectF(16, 27, 24, 7));
-    painter.setBrush(band(2));
-    painter.drawRect(QRectF(16, 38, 16, 7));
-    return QIcon(pixmap);
+    const qreal inset = s * 2.0 / 64.0;
+    painter.drawRoundedRect(QRectF(inset, inset, s - 2 * inset, s - 2 * inset), s * 8.0 / 64.0, s * 8.0 / 64.0);
+    const qreal left = s * 16.0 / 64.0;
+    const qreal barHeight = qMax(1.0, s * 7.0 / 64.0);
+    const qreal top = s * 16.0 / 64.0;
+    const qreal step = s * 11.0 / 64.0;
+    const int widths[] = {32, 24, 16};
+    for (int i = 0; i < 3; ++i) {
+        painter.setBrush(band(i));
+        painter.drawRect(QRectF(left, top + i * step, s * widths[i] / 64.0, barHeight));
+    }
+    return pixmap;
+}
+
+QIcon appIcon()
+{
+    QIcon icon;
+    const int sizes[] = {16, 20, 24, 32, 40, 48, 64, 256};
+    for (int size : sizes)
+        icon.addPixmap(appMark(size));
+    return icon;
 }
 
 QString stylesheet()

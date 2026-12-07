@@ -21,6 +21,8 @@ public:
         QString subject;
     };
 
+    static constexpr int historyLimit = 400;
+
     static QString gitProgram();
 
     explicit GitRepository(QString root = {});

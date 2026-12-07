@@ -98,6 +98,7 @@ inline bool journalDateFromPath(const QString& relativePath, QDate* date = nullp
 
 struct ParsedPage {
     bool heading = false;
+    bool blankAfterHeading = true;
     QString title;
     QString body;
 };
@@ -112,6 +113,7 @@ inline ParsedPage parsePage(const QString& disk, const QString& fallbackTitle)
         parsed.heading = true;
         parsed.title = first.mid(2).trimmed();
         QString rest = newline < 0 ? QString() : text.mid(newline + 1);
+        parsed.blankAfterHeading = rest.isEmpty() || rest.startsWith('\n');
         if (rest.startsWith('\n'))
             rest.remove(0, 1);
         parsed.body = canonical(rest);
@@ -132,11 +134,12 @@ inline QString cleanTitle(QString title)
     return title.trimmed();
 }
 
-inline QString logicalContent(bool heading, const QString& title, const QString& body)
+inline QString logicalContent(bool heading, const QString& title, const QString& body, bool blankAfterHeading = true)
 {
     if (!heading)
         return canonical(body);
-    return canonical("# " + cleanTitle(title) + "\n\n" + canonical(body));
+    const QString gap = blankAfterHeading ? QStringLiteral("\n\n") : QStringLiteral("\n");
+    return canonical("# " + cleanTitle(title) + gap + canonical(body));
 }
 
 inline QString proseText(const QString& disk, const QString& fallbackTitle)

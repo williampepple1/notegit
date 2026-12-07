@@ -35,6 +35,10 @@ int main(int argc, char** argv)
     const textutil::ParsedPage parsed = textutil::parsePage("# Cities\n\nBy the sea.\n", "Fallback");
     check(parsed.heading && parsed.title == "Cities" && parsed.body == "By the sea.", "parse a heading page");
     check(textutil::logicalContent(true, "Cities", "By the sea.") == "# Cities\n\nBy the sea.", "compose round trip");
+    const textutil::ParsedPage tight = textutil::parsePage("# Cities\nBy the sea.\n", "Fallback");
+    check(tight.heading && !tight.blankAfterHeading && tight.body == "By the sea.", "single newline heading");
+    check(textutil::logicalContent(true, tight.title, tight.body, tight.blankAfterHeading) == "# Cities\nBy the sea.",
+        "imported heading stays put");
 
     const QVector<DiffLine> diff = diffLines("one\ntwo\nthree", "one\n2\nthree");
     check(diff.size() == 4, "diff marks the replaced line");
@@ -84,6 +88,13 @@ int main(int argc, char** argv)
 
     check(vault.deletePage(renamed, "Deleted Places", &error), "delete the page: " + error);
     check(vault.pages(&error).size() == 1, "the journal page remains");
+
+    check(vault.writeWorkingCopy("notes/Cities.md", "Hello\n", &error), "write a mixed-case page: " + error);
+#ifdef Q_OS_WIN
+    check(vault.uniquePath("notes/cities.md", "notes/Cities.md") == "notes/Cities.md", "case-only retitle keeps the file");
+#else
+    check(vault.uniquePath("notes/cities.md", "notes/Cities.md") == "notes/cities.md", "case-only retitle keeps the file");
+#endif
 
     if (g_failures != 0) {
         std::cout << g_failures << " failed\n";

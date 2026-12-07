@@ -228,7 +228,7 @@ bool GitRepository::movePath(const QString& from, const QString& to, QString* er
 
 QVector<GitRepository::Revision> GitRepository::revisions(const QString& relativePath, QString* error) const
 {
-    const Result log = run({"log", "-n", "400", "--follow", "--format=%H%x1f%aI%x1f%s", "--name-only", "--",
+    const Result log = run({"log", "-n", QString::number(historyLimit), "--follow", "--format=%H%x1f%aI%x1f%s", "--name-only", "--",
         relativePath});
     if (!log.ok()) {
         if (error)

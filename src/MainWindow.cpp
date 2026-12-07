@@ -139,7 +139,10 @@ MainWindow::MainWindow(QWidget* parent)
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    flushWorkingCopy();
+    if (!flushWorkingCopy()) {
+        event->ignore();
+        return;
+    }
     QMainWindow::closeEvent(event);
 }
 
@@ -232,13 +235,16 @@ void MainWindow::buildUi()
             return;
         QMenu menu;
         menu.addAction("Open", this, [this, path] {
-            flushWorkingCopy();
-            loadPage(path);
+            if (!flushWorkingCopy())
+                return;
+            if (loadPage(path))
+                selectTreePath(path);
         });
         menu.addAction("Delete", this, [this, path] {
             if (path != m_currentPath) {
-                flushWorkingCopy();
-                loadPage(path);
+                if (!flushWorkingCopy() || !loadPage(path))
+                    return;
+                selectTreePath(path);
             }
             deleteCurrent();
         });
@@ -290,7 +296,10 @@ QWidget* MainWindow::buildSidebar()
 
     auto* brandRow = new QHBoxLayout;
     auto* mark = new QLabel(sidebar);
-    mark->setPixmap(theme::appIcon().pixmap(28, 28));
+    const qreal dpr = mark->devicePixelRatioF();
+    QPixmap markPixmap = theme::appIcon().pixmap(qRound(28 * dpr), qRound(28 * dpr));
+    markPixmap.setDevicePixelRatio(dpr);
+    mark->setPixmap(markPixmap);
     auto* brand = new QLabel("NoteGit", sidebar);
     brand->setObjectName("brand");
     brand->setFont(theme::interfaceFont(16));
@@ -454,12 +463,18 @@ QWidget* MainWindow::buildHistoryColumn()
     hint->setObjectName("quiet");
     hint->setWordWrap(true);
     hint->setFont(theme::interfaceFont(8));
+    m_historyNote = new QLabel(column);
+    m_historyNote->setObjectName("quiet");
+    m_historyNote->setWordWrap(true);
+    m_historyNote->setFont(theme::interfaceFont(8));
+    m_historyNote->hide();
     m_fromBeginning = new QPushButton("From the beginning", column);
     m_fromBeginning->setObjectName("quiet");
     m_fromBeginning->setToolTip("Read every version, oldest first (Ctrl+Shift+H)");
     m_history = new HistoryView(column);
     layout->addWidget(heading);
     layout->addWidget(hint);
+    layout->addWidget(m_historyNote);
     layout->addWidget(m_fromBeginning);
     layout->addWidget(m_history, 1);
     return column;
@@ -505,6 +520,9 @@ void MainWindow::newVault()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
+    if (!flushWorkingCopy())
+        return;
+
     const QString who = author->text().trimmed().isEmpty() ? QString("NoteGit") : author->text().trimmed();
     QString error;
     if (!m_vault.createNew(location->text().trimmed(), name->text().trimmed(), who, &error)) {
@@ -524,9 +542,17 @@ void MainWindow::openFolder()
     if (directory.isEmpty())
         return;
 
-    flushWorkingCopy();
+    if (!flushWorkingCopy())
+        return;
     QString error;
     if (Vault::looksLikeRepository(directory)) {
+        const bool marker = QFileInfo::exists(QDir(directory).filePath(".notegit.json"));
+        if (!marker) {
+            const auto answer = QMessageBox::question(this, "Open this folder",
+                "This folder already keeps history with git. Recording a version writes a commit in that history.");
+            if (answer != QMessageBox::Yes)
+                return;
+        }
         if (!m_vault.openExisting(directory, m_author, &error)) {
             showError(error);
             return;
@@ -549,6 +575,10 @@ void MainWindow::openFolder()
 void MainWindow::adoptVault()
 {
     rememberVault();
+    {
+        const QSignalBlocker blocker(m_search);
+        m_search->clear();
+    }
     m_todayButton->setVisible(true);
     m_noteButton->setVisible(true);
     m_search->setVisible(true);
@@ -613,6 +643,7 @@ void MainWindow::showEmptyPage()
     m_headCanonical.clear();
     m_diskCanonical.clear();
     m_heading = false;
+    m_blankAfterHeading = true;
     m_tracked = false;
     m_revisions.clear();
     m_title->clear();
@@ -623,18 +654,20 @@ void MainWindow::showEmptyPage()
     m_history->setSelectedId({});
     m_history->setRecorded({});
     m_history->setWorking(false, {});
+    if (m_historyNote)
+        m_historyNote->hide();
     setPageChrome(false);
     refreshDirtyState();
     updateWindowTitle();
 }
 
-void MainWindow::loadPage(const QString& relativePath)
+bool MainWindow::loadPage(const QString& relativePath)
 {
     QString error;
     const QString disk = m_vault.readWorkingCopy(relativePath, &error);
     if (!error.isEmpty()) {
         showError(error);
-        return;
+        return false;
     }
     QDate journalDate;
     const bool journal = textutil::journalDateFromPath(relativePath, &journalDate);
@@ -648,16 +681,17 @@ void MainWindow::loadPage(const QString& relativePath)
     QString headError;
     if (!m_vault.headContent(relativePath, &head, &tracked, &headError)) {
         showError(headError);
-        return;
+        return false;
     }
 
     m_loading = true;
     m_currentPath = relativePath;
     m_heading = parsed.heading;
+    m_blankAfterHeading = parsed.blankAfterHeading;
     m_tracked = tracked;
     m_headCanonical = textutil::canonical(head);
     m_diskCanonical = textutil::canonical(disk);
-    m_loadedTitle = journal ? fallback : parsed.title;
+    m_loadedTitle = parsed.title;
     m_title->setText(m_loadedTitle);
     m_editor->setPlainText(parsed.body);
     m_editor->setPlaceholderText(journal ? "What belongs on this day?" : "What do you think?");
@@ -679,21 +713,30 @@ void MainWindow::loadPage(const QString& relativePath)
     updateCurrentItemTitle();
     updateWindowTitle();
     m_editor->setFocus();
+    return true;
 }
 
-void MainWindow::flushWorkingCopy()
+bool MainWindow::flushWorkingCopy()
 {
     if (m_loading || m_currentPath.isEmpty() || !m_vault.isOpen())
-        return;
+        return true;
     const QString logical = composeLogical();
     if (logical == m_diskCanonical)
-        return;
+        return true;
     QString error;
     if (!m_vault.writeWorkingCopy(m_currentPath, composeFile(), &error)) {
         showError(error);
-        return;
+        return false;
     }
     m_diskCanonical = logical;
+    return true;
+}
+
+void MainWindow::selectTreePath(const QString& path)
+{
+    m_rebuildingTree = true;
+    m_tree->setCurrentItem(findPageItem(m_tree->invisibleRootItem(), path));
+    m_rebuildingTree = false;
 }
 
 void MainWindow::scheduleSave()
@@ -804,6 +847,8 @@ void MainWindow::rebuildHistory()
     m_revisions.clear();
     if (m_currentPath.isEmpty() || !m_vault.isOpen()) {
         m_history->setRecorded({});
+        if (m_historyNote)
+            m_historyNote->hide();
         refreshDirtyState();
         return;
     }
@@ -812,13 +857,21 @@ void MainWindow::rebuildHistory()
     const QVector<GitRepository::Revision> revisions = m_vault.revisions(m_currentPath, &error);
     if (!error.isEmpty())
         showError(error);
+    bool warnedUnread = false;
     for (const GitRepository::Revision& revision : revisions) {
         QString readError;
         const QString content = m_vault.contentAt(revision.hash, revision.pathAtRevision, &readError);
         CachedRevision cached;
         cached.revision = revision;
-        cached.canonical = textutil::canonical(content);
-        cached.words = textutil::wordCount(textutil::proseText(cached.canonical, currentTitle()));
+        cached.readable = readError.isEmpty();
+        if (!cached.readable && !warnedUnread) {
+            showError(readError);
+            warnedUnread = true;
+        }
+        cached.canonical = cached.readable ? textutil::canonical(content) : QString();
+        cached.words = cached.readable
+            ? textutil::wordCount(textutil::proseText(cached.canonical, currentTitle()))
+            : 0;
         m_revisions.push_back(cached);
     }
 
@@ -827,18 +880,28 @@ void MainWindow::rebuildHistory()
     entries.reserve(count);
     for (int i = 0; i < count; ++i) {
         const bool beginning = i == count - 1;
+        const CachedRevision& cached = m_revisions.at(i);
         const int olderWords = beginning ? 0 : m_revisions.at(i + 1).words;
-        const bool changed = beginning || m_revisions.at(i).canonical != m_revisions.at(i + 1).canonical;
+        const bool changed = cached.readable && (beginning || cached.canonical != m_revisions.at(i + 1).canonical);
         HistoryEntry entry;
-        entry.id = m_revisions.at(i).revision.hash;
-        entry.when = formatWhen(m_revisions.at(i).revision.authored);
-        entry.subject = m_revisions.at(i).revision.subject.isEmpty() ? QString("Updated") : m_revisions.at(i).revision.subject;
-        entry.meta = wordLabel(m_revisions.at(i).words);
-        entry.magnitude = textutil::changeMagnitude(m_revisions.at(i).words, olderWords, beginning, changed);
+        entry.id = cached.revision.hash;
+        entry.when = formatWhen(cached.revision.authored);
+        entry.subject = cached.revision.subject.isEmpty() ? QString("Updated") : cached.revision.subject;
+        entry.meta = cached.readable ? wordLabel(cached.words) : QString("Could not read this version");
+        entry.magnitude = cached.readable
+            ? textutil::changeMagnitude(cached.words, olderWords, beginning, changed)
+            : 0;
         entry.band = theme::band(count - 1 - i);
         entries.push_back(entry);
     }
     m_history->setRecorded(entries);
+    if (m_historyNote) {
+        const bool truncated = count >= GitRepository::historyLimit;
+        m_historyNote->setVisible(truncated);
+        if (truncated)
+            m_historyNote->setText(QString("This list shows the latest %1 versions. Older ones stay in the folder.")
+                .arg(GitRepository::historyLimit));
+    }
     if (!m_readingHash.isEmpty())
         m_history->setSelectedId(m_readingHash);
     refreshDirtyState();
@@ -863,7 +926,10 @@ void MainWindow::refreshDirtyState()
 
 void MainWindow::recordCurrent()
 {
-    if (m_currentPath.isEmpty() || !m_vault.isOpen() || !dirty())
+    if (m_currentPath.isEmpty() || !m_vault.isOpen())
+        return;
+    onTitleFinished();
+    if (!dirty())
         return;
     const auto message = askRecordMessage(this, !m_tracked);
     if (!message.has_value())
@@ -934,7 +1000,10 @@ void MainWindow::showRevision(const QString& id)
     const QString subject = cached.revision.subject.isEmpty() ? QString("Updated") : cached.revision.subject;
     m_readingHash = id;
     m_readBanner->setText(formatWhen(cached.revision.authored) + QStringLiteral("  ·  ") + subject);
-    m_reader->setPlainText(parsed.heading ? parsed.body : cached.canonical);
+    if (!cached.readable)
+        m_reader->setPlainText("This version could not be read.");
+    else
+        m_reader->setPlainText(parsed.heading ? parsed.body : cached.canonical);
     {
         const QSignalBlocker blockVersion(m_modeVersion);
         const QSignalBlocker blockChanges(m_modeChanges);
@@ -963,11 +1032,15 @@ void MainWindow::showChanges(bool changes)
     }
     if (index < 0)
         return;
-    if (index == m_revisions.size() - 1) {
-        m_diff->setHtml("<p style='font-family:Bahnschrift,\"Segoe UI\";color:#5d6f78'>This is the first version.</p>");
-    } else {
+    const QString quiet = QStringLiteral("<p style='font-family:Bahnschrift,\"Segoe UI\";color:#5d6f78'>%1</p>");
+    if (!m_revisions.at(index).readable)
+        m_diff->setHtml(quiet.arg("This version could not be read."));
+    else if (index == m_revisions.size() - 1)
+        m_diff->setHtml(quiet.arg("This is the first version."));
+    else if (!m_revisions.at(index + 1).readable)
+        m_diff->setHtml(quiet.arg("The previous version could not be read."));
+    else
         m_diff->setHtml(diffHtml(diffLines(m_revisions.at(index + 1).canonical, m_revisions.at(index).canonical)));
-    }
     m_readStack->setCurrentIndex(1);
 }
 
@@ -979,16 +1052,22 @@ void MainWindow::showChronicle()
     const int count = m_revisions.size();
     for (int i = count - 1; i >= 0; --i) {
         const bool beginning = i == count - 1;
+        const CachedRevision& cached = m_revisions.at(i);
         const int olderWords = beginning ? 0 : m_revisions.at(i + 1).words;
-        const bool changed = beginning || m_revisions.at(i).canonical != m_revisions.at(i + 1).canonical;
-        const textutil::ParsedPage parsed = textutil::parsePage(m_revisions.at(i).canonical, currentTitle());
+        const bool changed = cached.readable && (beginning || cached.canonical != m_revisions.at(i + 1).canonical);
+        const textutil::ParsedPage parsed = textutil::parsePage(cached.canonical, currentTitle());
         ChronicleEntry entry;
-        entry.when = formatWhen(m_revisions.at(i).revision.authored);
-        entry.subject = m_revisions.at(i).revision.subject.isEmpty() ? QString("Updated") : m_revisions.at(i).revision.subject;
-        entry.detail = textutil::evolutionSentence(m_revisions.at(i).words, olderWords, beginning, changed);
-        if (parsed.heading && parsed.title != currentTitle())
-            entry.detail = parsed.title + QStringLiteral(" · ") + entry.detail;
-        entry.text = parsed.heading ? parsed.body : m_revisions.at(i).canonical;
+        entry.when = formatWhen(cached.revision.authored);
+        entry.subject = cached.revision.subject.isEmpty() ? QString("Updated") : cached.revision.subject;
+        if (!cached.readable) {
+            entry.detail = QStringLiteral("This version could not be read.");
+            entry.text.clear();
+        } else {
+            entry.detail = textutil::evolutionSentence(cached.words, olderWords, beginning, changed);
+            if (parsed.heading && parsed.title != currentTitle())
+                entry.detail = parsed.title + QStringLiteral(" · ") + entry.detail;
+            entry.text = parsed.heading ? parsed.body : cached.canonical;
+        }
         entry.band = theme::band(count - 1 - i);
         entries.push_back(entry);
     }
@@ -1039,7 +1118,8 @@ void MainWindow::createToday()
 {
     if (!m_vault.isOpen())
         return;
-    flushWorkingCopy();
+    if (!flushWorkingCopy())
+        return;
     bool existed = false;
     QString error;
     const QString path = m_vault.createJournal(QDate::currentDate(), &existed, &error);
@@ -1059,7 +1139,8 @@ void MainWindow::createNote(bool textFile)
     const QString title = QInputDialog::getText(this, textFile ? "New text file" : "New note", "Title", QLineEdit::Normal, {}, &ok);
     if (!ok)
         return;
-    flushWorkingCopy();
+    if (!flushWorkingCopy())
+        return;
     QString error;
     const QString path = m_vault.createWrittenPage(title, textFile, &error);
     if (path.isEmpty()) {
@@ -1090,7 +1171,8 @@ void MainWindow::createJournalForDate()
     layout->addWidget(buttons);
     if (dialog.exec() != QDialog::Accepted)
         return;
-    flushWorkingCopy();
+    if (!flushWorkingCopy())
+        return;
     bool existed = false;
     QString error;
     const QString path = m_vault.createJournal(date->date(), &existed, &error);
@@ -1118,8 +1200,12 @@ void MainWindow::onTreeChanged(QTreeWidgetItem* current, QTreeWidgetItem* previo
     const QString path = current->data(0, PathRole).toString();
     if (path.isEmpty() || path == m_currentPath)
         return;
-    flushWorkingCopy();
-    loadPage(path);
+    if (!flushWorkingCopy()) {
+        selectTreePath(m_currentPath);
+        return;
+    }
+    if (!loadPage(path))
+        selectTreePath(m_currentPath);
 }
 
 void MainWindow::onTitleFinished()
@@ -1134,6 +1220,8 @@ void MainWindow::onTitleFinished()
     }
     if (!m_heading && title == m_loadedTitle)
         return;
+    if (!m_heading)
+        m_blankAfterHeading = true;
     m_heading = true;
     updateCurrentItemTitle();
     scheduleSave();
@@ -1166,7 +1254,7 @@ void MainWindow::showError(const QString& message)
 
 QString MainWindow::composeLogical() const
 {
-    return textutil::logicalContent(m_heading, currentTitle(), m_editor->toPlainText());
+    return textutil::logicalContent(m_heading, currentTitle(), m_editor->toPlainText(), m_blankAfterHeading);
 }
 
 QString MainWindow::composeFile() const
@@ -1176,11 +1264,6 @@ QString MainWindow::composeFile() const
 
 QString MainWindow::currentTitle() const
 {
-    if (journalOpen()) {
-        QDate date;
-        textutil::journalDateFromPath(m_currentPath, &date);
-        return QLocale::system().toString(date, "d MMMM yyyy");
-    }
     const QString title = textutil::cleanTitle(m_title->text());
     if (!title.isEmpty())
         return title;

@@ -111,12 +111,23 @@ bool Vault::writeMarker(const QString& vaultName, QString* error) const
     return true;
 }
 
+void Vault::restoreBinding(const QString& root, const QString& name)
+{
+    m_root = root;
+    m_name = name;
+    m_git.setRoot(root);
+}
+
 bool Vault::prepareOpened(const QString& directory, const QString& fallbackAuthor, QString* error)
 {
+    const QString previousRoot = m_root;
+    const QString previousName = m_name;
     m_root = QDir(directory).absolutePath();
     m_git.setRoot(m_root);
-    if (!m_git.ensureIdentity(fallbackAuthor, authorEmail(fallbackAuthor), error))
+    if (!m_git.ensureIdentity(fallbackAuthor, authorEmail(fallbackAuthor), error)) {
+        restoreBinding(previousRoot, previousName);
         return false;
+    }
 
     m_name = QFileInfo(m_root).fileName();
     QFile marker(QDir(m_root).filePath(".notegit.json"));
@@ -157,16 +168,17 @@ bool Vault::createNew(const QString& parentDirectory, const QString& vaultName, 
         return false;
     }
 
+    const QString previousRoot = m_root;
+    const QString previousName = m_name;
     m_root = QDir(root).absolutePath();
     m_git.setRoot(m_root);
-    if (!m_git.init(error))
+    if (!m_git.init(error)
+        || !m_git.ensureIdentity(authorName, authorEmail(authorName), error)
+        || !writeMarker(trimmedName, error)
+        || !m_git.commitPaths({".notegit.json"}, "Started history", error)) {
+        restoreBinding(previousRoot, previousName);
         return false;
-    if (!m_git.ensureIdentity(authorName, authorEmail(authorName), error))
-        return false;
-    if (!writeMarker(trimmedName, error))
-        return false;
-    if (!m_git.commitPaths({".notegit.json"}, "Started history", error))
-        return false;
+    }
     m_name = trimmedName;
     return true;
 }
@@ -186,16 +198,24 @@ bool Vault::startHistory(const QString& directory, const QString& vaultName, con
     if (looksLikeRepository(directory))
         return openExisting(directory, authorName, error);
 
+    const QString previousRoot = m_root;
+    const QString previousName = m_name;
     m_root = QDir(directory).absolutePath();
     m_git.setRoot(m_root);
-    if (!m_git.init(error))
+    if (!m_git.init(error)) {
+        restoreBinding(previousRoot, previousName);
         return false;
-    if (!m_git.ensureIdentity(authorName, authorEmail(authorName), error))
+    }
+    if (!m_git.ensureIdentity(authorName, authorEmail(authorName), error)) {
+        restoreBinding(previousRoot, previousName);
         return false;
+    }
 
     const QString trimmedName = vaultName.trimmed().isEmpty() ? QFileInfo(m_root).fileName() : vaultName.trimmed();
-    if (!writeMarker(trimmedName, error))
+    if (!writeMarker(trimmedName, error)) {
+        restoreBinding(previousRoot, previousName);
         return false;
+    }
 
     const QVector<QString> files = listTextFiles();
     for (const QString& relative : files) {
@@ -204,15 +224,19 @@ bool Vault::startHistory(const QString& directory, const QString& vaultName, con
         if (!readError.isEmpty())
             continue;
         const QString normalized = textutil::toFileBytes(textutil::canonical(disk));
-        if (!writeWorkingCopy(relative, normalized, error))
+        if (!writeWorkingCopy(relative, normalized, error)) {
+            restoreBinding(previousRoot, previousName);
             return false;
+        }
     }
 
     QStringList paths{".notegit.json"};
     for (const QString& relative : files)
         paths.push_back(relative);
-    if (!m_git.commitPaths(paths, "Started history", error))
+    if (!m_git.commitPaths(paths, "Started history", error)) {
+        restoreBinding(previousRoot, previousName);
         return false;
+    }
     m_name = trimmedName;
     return true;
 }
@@ -444,8 +468,17 @@ QString Vault::uniquePath(const QString& preferredRelativePath, const QString& e
 {
     const QString preferred = cleanRelative(preferredRelativePath);
     const QString except = cleanRelative(exceptRelativePath);
+    auto samePath = [](const QString& left, const QString& right) {
+#ifdef Q_OS_WIN
+        return left.compare(right, Qt::CaseInsensitive) == 0;
+#else
+        return left == right;
+#endif
+    };
+    if (samePath(preferred, except))
+        return except;
     auto occupied = [&](const QString& relative) {
-        if (relative == except)
+        if (samePath(relative, except))
             return false;
         return QFileInfo::exists(QDir(m_root).filePath(relative));
     };
